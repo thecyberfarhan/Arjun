@@ -2,3 +2,6 @@ arjun.egg-info
 __pycache__
 build
 dist
+.venv/
+*.pyc
+.pytest_cache/

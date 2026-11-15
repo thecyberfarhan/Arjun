@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 from arjun.core.prompt import prompt
 from arjun.core.importer import importer
+from arjun.core.parsing import parse_params
 
 from arjun.plugins.otx import otx
 from arjun.plugins.wayback import wayback
@@ -17,6 +18,17 @@ from arjun.plugins.commoncrawl import commoncrawl
 
 import arjun.core.config as mem
 from arjun.core.colors import info
+
+# Content-Type substrings that mean "this is a binary/media response, not a
+# webpage or API Arjun can usefully fuzz" -- a blocklist, not an allowlist,
+# so APIs that reply with text/plain, no Content-Type, or anything else
+# text-ish aren't skipped as "not a webpage"
+BINARY_CONTENT_TYPES = (
+    'image/', 'audio/', 'video/', 'font/',
+    'application/octet-stream', 'application/pdf', 'application/zip',
+    'application/x-7z-compressed', 'application/x-rar', 'application/gzip',
+    'application/vnd.ms-', 'application/vnd.openxmlformats',
+)
 
 
 def extract_headers(headers):
@@ -77,8 +89,11 @@ def stable_request(url, headers):
                 verify=False,
                 timeout=10,
                 allow_redirects=redirects_allowed)
-            content = response.headers.get('Content-Type', '')
-            if not ('text' in content or 'html' in content or 'json' in content or 'xml' in content):
+            content = response.headers.get('Content-Type', '').lower()
+            # reject only the content types that are clearly not something Arjun
+            # can probe (binaries, media, fonts); a missing/unknown/plain-text
+            # Content-Type is kept, since plenty of real APIs reply that way
+            if content and any(bad in content for bad in BINARY_CONTENT_TYPES):
                 print('%s URL doesn\'t seem to be a webpage. Skipping.' % info)
                 return None
             return response.url
@@ -121,26 +136,7 @@ def get_params(include):
     loads parameters from JSON/query string
     returns parameter dict
     """
-    params = {}
-    if include:
-        if include.startswith('{'):
-            try:
-                params = json.loads(str(include).replace('\'', '"'))
-                if type(params) != dict:
-                    return {}
-                return params
-            except json.decoder.JSONDecodeError:
-                return {}
-        else:
-            cleaned = include.split('?')[-1]
-            parts = cleaned.split('&')
-            for part in parts:
-                each = part.split('=')
-                try:
-                    params[each[0]] = each[1]
-                except IndexError:
-                    params = {}
-    return params
+    return parse_params(include)
 
 
 def create_query_string(params):

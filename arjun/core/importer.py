@@ -1,5 +1,7 @@
 import re
 
+from arjun.core.parsing import parse_params
+
 burp_regex = re.compile(r'''(?m)^    <url><!\[CDATA\[(.+?)\]\]></url>
     <host ip="[^"]*">[^<]+</host>
     <port>[^<]*</port>
@@ -70,7 +72,10 @@ def burp_import(path):
                 'method': match.group(2),
                 'extension': match.group(3),
                 'headers': headers,
-                'include': request['data'],
+                # the captured request body is raw text (form-encoded or JSON);
+                # requester() expects 'include' to already be a param dict, so
+                # it has to be parsed here, not handed over as-is
+                'include': parse_params(request['data']),
                 'code': match.group(5),
                 'length': match.group(6),
                 'mime': match.group(7)
@@ -84,13 +89,18 @@ def urls_import(path, method, headers, include):
     returns list (of request objects)
     """
     requests = []
+    # parsed once, outside the loop: --include is the same for every URL here
+    params = parse_params(include)
     urls = reader(path, mode='lines')
     for url in urls:
         requests.append({
             'url': url,
             'method': method,
             'headers': headers,
-            'data': include
+            # must be 'include', not 'data' -- requester() only ever looks at
+            # request['include'], so --include was silently ignored for every
+            # URL-list import before this fix
+            'include': params
         })
     return requests
 
@@ -107,14 +117,22 @@ def request_import(path):
 
 def importer(path, method, headers, include):
     """
-    main importer function that calls other import functions
+    main importer function that calls other import functions, picked by
+    sniffing the first non-blank line of the file
+    returns list (of request objects), [] if the format isn't recognised
     """
     with open(path, 'r', encoding='utf-8') as file:
         for line in file:
-            if line.startswith('<?xml'):
+            stripped = line.strip()
+            if not stripped:
+                # a leading blank line used to make the file look empty to
+                # every check below, so the whole import silently returned []
+                continue
+            if stripped.startswith('<?xml'):
                 return burp_import(path)
-            elif line.startswith(('http://', 'https://')):
+            elif stripped.startswith(('http://', 'https://')):
                 return urls_import(path, method, headers, include)
-            elif line.startswith(('GET', 'POST')):
+            elif stripped.startswith(('GET', 'POST')):
                 return request_import(path)
-            return []
+            break
+    return []

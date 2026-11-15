@@ -14,13 +14,19 @@ warnings.filterwarnings('ignore') # Disable SSL related warnings
 
 @sleep_and_retry
 @limits(calls=mem.var['rate_limit'], period=1)
-def requester(request, payload={}):
+def requester(request, payload=None):
     """
     central function for making http requests
     returns str on error otherwise response object of requests library
     """
-    if request.get('include') and len(request.get('include', '')) != 0:
-        payload.update(request['include'])
+    # a mutable default argument is created once, at import time, and every
+    # call that omits `payload` would then share and mutate that same dict --
+    # each request leaking its params into the next instead of starting clean
+    if payload is None:
+        payload = {}
+    include = request.get('include')
+    if include and isinstance(include, dict):
+        payload.update(include)
     if mem.var['stable']:
         mem.var['delay'] = random.choice(range(3, 10))
     time.sleep(mem.var['delay'])
