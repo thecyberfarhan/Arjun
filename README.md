@@ -197,7 +197,7 @@ from the baseline; flagged chunks are split and retested until a single paramete
 ### Fixed: `--import` silently returning nothing on a leading blank line
 
 `importer()` picked an import format by reading lines one at a time and returning `[]`
-unconditionally as soon as a line didn't start with `<?xml`, `http(s)://`, `GET` or `POST` — including
+unconditionally as soon as a line didn't start with `<?xml`, `http(s)://`, `GET` or `POST`, including
 a blank line, which real target-list files often start with. Reproduced with a two-URL file that
 had one leading blank line: `importer()` returned `[]` for it and a plain list of the same two
 URLs with no leading blank line correctly returned two requests. Blank lines are now skipped
@@ -215,7 +215,7 @@ only single-URL (`-u`) scans actually used it. The key is now `'include'`, parse
 `burp_import()` took the raw captured HTTP request body (a string like `username=admin&password=secret`)
 and stored it directly as `request['include']`. `requester()` then calls
 `payload.update(request['include'])` on it, and `dict.update()` on a string iterates its
-characters — each a length-1 string — and raises
+characters (each a length-1 string) and raises
 `ValueError: dictionary update sequence element #0 has length 1; 2 is required`. Reproduced by
 importing a one-item Burp XML export with a POST body: the import crashed before a single request
 was sent. The body is now parsed into a parameter dict before being stored.
@@ -224,7 +224,7 @@ was sent. The body is now parsed into a parameter dict before being stored.
 
 The query-string branch of `get_params()` built up `params` one `&`-separated token at a time, and
 on any token without an `=` (a bare flag, or a stray trailing `&`) it caught the resulting
-`IndexError` by resetting `params = {}` — discarding every parameter already parsed, not just the
+`IndexError` by resetting `params = {}`, discarding every parameter already parsed, not just the
 bad token. Reproduced with `a=1&b=2&flag&c=3`: upstream returns `{'c': '3'}`, losing `a` and `b`.
 This parsing logic moved into a new `arjun/core/parsing.py` (shared by `utils.py` and
 `importer.py`, which needed it too) and now skips only the one malformed token.
@@ -242,7 +242,7 @@ ignored instead of crashing.
 ### Fixed: legitimate non-HTML/JSON/XML targets rejected as "not a webpage"
 
 `stable_request()` only accepted a response whose `Content-Type` contained `text`, `html`, `json`
-or `xml`, rejecting everything else outright — including `text/plain`, a missing `Content-Type`
+or `xml`, rejecting everything else outright, including `text/plain`, a missing `Content-Type`
 header, or `application/x-www-form-urlencoded`, all of which real APIs return. This is now a
 blocklist of actually-binary types (`image/`, `video/`, `audio/`, `font/`, `application/pdf`,
 `application/zip`, `application/octet-stream` and a few others) instead of an allowlist, so an
@@ -282,7 +282,7 @@ GitHub Actions runs them on Python 3.10, 3.12 and 3.13.
 - Anomaly detection compares status code, headers, body length, visible words and reflected text; a parameter
   that changes something else (a side effect with no visible response difference) won't be
   caught.
-- `--rate-limit`'s ceiling is read once, at import time, from the CLI argument — it can't be
+- `--rate-limit`'s ceiling is read once, at import time, from the CLI argument; it can't be
   changed after the process starts.
 
 ## Responsible use
