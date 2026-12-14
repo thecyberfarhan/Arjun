@@ -6,6 +6,14 @@ import arjun.core.config as mem
 from urllib.parse import urlparse
 from arjun.core.utils import diff_map, remove_tags
 
+_TOKEN = re.compile(r'[A-Za-z0-9_]+')
+
+
+def text_words(body):
+    """Alphabetic words (3+ letters) in the visible text. Tokens with digits are dropped:
+    nonces, CSRF tokens, timestamps and ids change on every request and mean nothing."""
+    return {t.lower() for t in _TOKEN.findall(remove_tags(body)) if len(t) >= 3 and t.isalpha()}
+
 
 def define(response_1, response_2, param, value, wordlist):
     """
@@ -21,7 +29,9 @@ def define(response_1, response_2, param, value, wordlist):
         'same_headers': None, # if the headers are same, contains those headers
         'same_redirect': None, # if both requests redirect in similar manner, contains that redirection
         'param_missing': None, # if param name is missing from the body, contains words that are already there
-        'value_missing': None # contains whether param value is missing from the body
+        'value_missing': None, # contains whether param value is missing from the body
+        'known_words': None, # dynamic pages: every word seen in the two baselines; a new word is an anomaly
+        'stable_words': None, # dynamic pages: words present in both baselines; losing one is an anomaly
     }
     if type(response_1) == type(response_2) == requests.models.Response:
         body_1, body_2 = response_1.text, response_2.text
@@ -45,6 +55,13 @@ def define(response_1, response_2, param, value, wordlist):
             factors['same_plaintext'] = remove_tags(body_1)
         elif body_1 and body_2 and body_1.count('\\n') == body_2.count('\\n'):
             factors['lines_diff'] = diff_map(body_1, body_2)
+        if body_1 != body_2 and factors['same_plaintext'] is None:
+            # the page changes between identical requests (nonce, timestamp, CSRF token): the line and
+            # length checks are too blunt there, so compare the words that make up the visible text
+            w1, w2 = text_words(body_1), text_words(body_2)
+            if w1 or w2:
+                factors['known_words'] = sorted(w1 | w2)
+                factors['stable_words'] = sorted(w1 & w2)
         if param not in response_2.text:
             factors['param_missing'] = [word for word in wordlist if word in response_2.text]
         if value not in response_2.text:
@@ -81,6 +98,15 @@ def compare(response, factors, params):
         for line in factors['lines_diff']:
             if line not in response.text:
                 return ('lines', params, 'lines_diff')
+    if factors.get('known_words') is not None or factors.get('stable_words') is not None:
+        # a reflected parameter name or value is not new content, so those are ignored for the
+        # new-word check only; the missing-word check must see the page exactly as it came back
+        words = text_words(response.text)
+        injected = {str(x).lower() for kv in params.items() for x in kv}
+        if factors.get('known_words') is not None and (words - injected) - set(factors['known_words']):
+            return ('new content', params, 'known_words')
+        if factors.get('stable_words') and set(factors['stable_words']) - words:
+            return ('content removed', params, 'stable_words')
     if factors['param_missing'] is not None:
         for param in params.keys():
             if len(param) < 5:

@@ -189,7 +189,8 @@ from the baseline; flagged chunks are split and retested until a single paramete
 | `--include 'a=1&flag&b=2'` | The stray `flag` token wipes `a` and `b` too; `--include` becomes `{}` | Only the bad token is skipped |
 | Requests that rely on `requester()`'s default payload | A mutable default dict is shared and mutated across every call that omits it | Each call starts from a clean dict |
 | A target that replies with `text/plain` or no Content-Type | Rejected as "not a webpage" | Accepted; only binary/media Content-Types are rejected |
-| Automated tests | None | 14 tests, run in CI |
+| A hidden parameter on a page with a nonce, CSRF token or timestamp | Missed: dynamic pages are only compared by line count | Found by comparing the words in the visible text, ignoring tokens with digits |
+| Automated tests | None | 20 tests, including end-to-end scans of real-behaving pages, run in CI |
 
 ## What changed
 
@@ -247,6 +248,18 @@ blocklist of actually-binary types (`image/`, `video/`, `audio/`, `font/`, `appl
 `application/zip`, `application/octet-stream` and a few others) instead of an allowlist, so an
 unusual-but-text target is scanned instead of skipped.
 
+### Fixed: hidden parameters on dynamic pages were missed
+
+When two identical requests return different bodies (a nonce, a CSRF token, a timestamp, which is
+most real pages), upstream falls back to comparing the number of lines. A parameter that adds or
+removes content on the same line, like an admin panel appearing in a one-line template, changes
+nothing it looks at, so it was never reported. Reproduced with a page carrying a random nonce and
+timestamp where `?admin` adds a panel: upstream found nothing. The fork also compares the words in
+the visible text, ignoring any token that contains a digit (nonces, ids, timestamps): a new word or
+a missing word is an anomaly. If a page's words change on every request by themselves (a rotating
+quote), Arjun's own random-parameter check switches this comparison off, so it does not create
+false positives there.
+
 ## Testing
 
 ```bash
@@ -254,15 +267,19 @@ pip install -r requirements.txt pytest
 pytest -q
 ```
 
-14 tests. A local HTTP server backs the `requester()`/`stable_request()` tests; the importer and
+20 tests. A local HTTP server backs the `requester()`/`stable_request()` tests; the importer and
 parsing tests use real file fixtures (including a Burp-XML-shaped one) with no network access.
+Six end-to-end tests run `python -m arjun` against a local site and check the exact parameters
+reported: a reflected parameter, a hidden one on a page with a nonce and timestamp, a JSON body
+parameter, one that only changes the status code, and two dynamic pages with nothing hidden that
+must report nothing.
 GitHub Actions runs them on Python 3.10, 3.12 and 3.13.
 
 ## Limitations
 
 - Still a wordlist-based tool: a parameter not in `-w`'s list (or `--passive`'s sources) won't be
   found.
-- Anomaly detection compares status code, headers, body length and reflected text; a parameter
+- Anomaly detection compares status code, headers, body length, visible words and reflected text; a parameter
   that changes something else (a side effect with no visible response difference) won't be
   caught.
 - `--rate-limit`'s ceiling is read once, at import time, from the CLI argument — it can't be
